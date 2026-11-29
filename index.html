@@ -948,7 +948,7 @@
         <img src="logo.png" alt="Satija Paper logo" style="height:48px; width:48px; object-fit:contain;">
         <div>
           <h1>Purchase order tracker</h1>
-          <div class="sub" style="margin-top:2px;">Build: 2026-11-22-v1</div>
+          <div class="sub" style="margin-top:2px;">Build: 2026-11-29-v1</div>
         </div>
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
@@ -1804,6 +1804,21 @@
       Object.keys(draftValues).forEach(id => {
         const el = document.getElementById(id);
         if (el) {
+          // If this is a cost mode select (sel-PO-PO3-field), check if the server order has an actual positive amount
+          if (id.startsWith('sel-') && id.includes('-PO3-')) {
+            const parts = id.split('-');
+            const orderId = parts[1];
+            const field = parts[3];
+            const ord = orders.find(x => String(x.id).trim() === orderId);
+            const serverVal = ord && ((ord.steps && ord.steps.PO3 && ord.steps.PO3[field]) || ord[field]);
+            // If server has a real numeric amount > 0, do NOT let a stale 'Nil' draft override it!
+            if (serverVal && typeof serverVal === 'number' && serverVal > 0 && draftValues[id] === 'Nil') {
+              delete draftValues[id];
+              delete draftValues[`fld-${orderId}-PO3-${field}`];
+              persistDrafts();
+              return;
+            }
+          }
           el.value = draftValues[id];
           if (id.startsWith('sel-') && id.includes('-PO3-')) {
             const parts = id.split('-');
