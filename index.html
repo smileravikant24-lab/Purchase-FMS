@@ -9,6 +9,97 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
     rel="stylesheet">
+
+  <!-- ── AUTH VERIFICATION GATE (Blocks Direct / Unauthorized Access) ── -->
+  <script>
+    (function() {
+      // Local development bypass
+      if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        return;
+      }
+
+      const TICKET_MAX_AGE_MS = 60 * 1000; // 60 seconds handoff window
+      const DASHBOARD_URL = "https://satijapaper.com/dashboard/";
+
+      // 1. If this tab was already verified in this session, allow it
+      if (sessionStorage.getItem('sp_purchase_authorized') === 'true' || sessionStorage.getItem('sp_wms_authorized') === 'true') {
+        return;
+      }
+
+      let authorized = false;
+
+      // 2. Check localStorage handoff ticket (set when clicking from Dashboard)
+      try {
+        const rawTicket = localStorage.getItem('sp_purchase_access_ticket') || localStorage.getItem('sp_wms_access_ticket');
+        if (rawTicket) {
+          const ticket = JSON.parse(rawTicket);
+          if (ticket && ticket.t && (Date.now() - ticket.t < TICKET_MAX_AGE_MS)) {
+            authorized = true;
+            if (ticket.u) {
+              sessionStorage.setItem('sp_purchase_user_email', ticket.u);
+            }
+            localStorage.removeItem('sp_purchase_access_ticket');
+            localStorage.removeItem('sp_wms_access_ticket');
+          }
+        }
+      } catch(e) {}
+
+      // 3. Fallback: Check auth_ticket in URL query params
+      if (!authorized) {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          const authTicket = params.get('auth_ticket');
+          if (authTicket) {
+            const parts = atob(decodeURIComponent(authTicket)).split(':');
+            const ticketTime = parseInt(parts[0], 10);
+            const ticketUser = parts[1] || '';
+            if (ticketTime && (Date.now() - ticketTime < TICKET_MAX_AGE_MS)) {
+              authorized = true;
+              if (ticketUser) {
+                sessionStorage.setItem('sp_purchase_user_email', ticketUser);
+              }
+            }
+          }
+        } catch(e) {}
+      }
+
+      // 4. Decision: If authorized, grant session and clean URL
+      if (authorized) {
+        sessionStorage.setItem('sp_purchase_authorized', 'true');
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, document.title, window.location.pathname);
+        }
+      } else {
+        // NOT AUTHORIZED! Prevent UI rendering and kick to Dashboard login immediately
+        document.documentElement.style.display = 'none';
+        window.location.replace(DASHBOARD_URL);
+      }
+    })();
+  </script>
+
+  <!-- Security & Anti-DevTools Protection -->
+  <script>
+    (function() {
+      // 1. Disable Right-Click Context Menu
+      document.addEventListener('contextmenu', function(e) {
+        e.preventDefault();
+        return false;
+      }, { capture: true });
+
+      // 2. Block DevTools keyboard shortcuts
+      document.addEventListener('keydown', function(e) {
+        if (
+          e.key === 'F12' ||
+          (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'i' || e.key === 'J' || e.key === 'j' || e.key === 'C' || e.key === 'c')) ||
+          (e.ctrlKey && (e.key === 'U' || e.key === 'u'))
+        ) {
+          e.preventDefault();
+          return false;
+        }
+      }, { capture: true });
+    })();
+  </script>
+
   <script src="https://accounts.google.com/gsi/client" async defer onload="initGoogleSignIn()"></script>
   <style>
     :root {
@@ -1235,6 +1326,14 @@
 
     function restoreSession() {
       try {
+        const ticketEmail = sessionStorage.getItem('sp_purchase_user_email');
+        if (ticketEmail) {
+          applyUserSession(ticketEmail);
+          return true;
+        }
+      } catch (e) {}
+
+      try {
         const saved = localStorage.getItem('purchaseFmsUser');
         if (saved) {
           const parsed = JSON.parse(saved);
@@ -1254,6 +1353,8 @@
       signedIn = false;
       try {
         localStorage.removeItem('purchaseFmsUser');
+        sessionStorage.removeItem('sp_purchase_authorized');
+        sessionStorage.removeItem('sp_purchase_user_email');
       } catch (e) { }
       document.getElementById('signedInView').style.display = 'none';
       document.getElementById('signedOutView').style.display = 'flex';
@@ -1266,6 +1367,7 @@
       if (window.google && window.google.accounts && window.google.accounts.id) {
         try { google.accounts.id.disableAutoSelect(); } catch (e) { }
       }
+      window.location.replace("https://satijapaper.com/dashboard/");
     }
 
     // ===== BACKEND CONFIG =====
@@ -2827,12 +2929,17 @@
     const hasRestored = restoreSession();
     if (!hasRestored) {
       document.getElementById('panel').innerHTML = '<div class="empty"><div class="big">Please sign in first</div>Your data will appear after signing in with your Google account above.</div>';
+    } else {
+      loadOrders();
     }
     window.addEventListener('load', () => {
       initGoogleSignIn();
-      if (!signedIn) restoreSession();
+      if (!signedIn) {
+        if (restoreSession()) {
+          loadOrders();
+        }
+      }
     });
-    loadOrders();
     // Read-only refresh for UI task cards (does not write to or refresh Google Sheet).
     // Sheet sync happens strictly when the user clicks 'Resync from Purchase Form'.
     setInterval(() => {
