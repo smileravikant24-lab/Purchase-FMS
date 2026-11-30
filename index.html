@@ -41,8 +41,16 @@
       font-family: 'Inter', sans-serif;
       font-size: 14px;
       line-height: 1.55;
-      padding: 32px 24px 80px;
+      padding: 24px 32px 80px;
       min-height: 100vh;
+      box-sizing: border-box;
+      width: 100%;
+    }
+
+    @media (max-width: 768px) {
+      body {
+        padding: 16px 14px 60px;
+      }
     }
 
     .mono {
@@ -50,8 +58,10 @@
     }
 
     .wrap {
-      max-width: 1080px;
-      margin: 0 auto;
+      width: 100%;
+      max-width: 100%;
+      margin: 0;
+      box-sizing: border-box;
     }
 
     header {
@@ -112,9 +122,9 @@
 
     .stats {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
-      margin-bottom: 28px;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
     }
 
     .stat {
@@ -148,19 +158,23 @@
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      overflow: hidden;
+      overflow-x: auto;
+      box-sizing: border-box;
+      width: 100%;
     }
 
     .row-head {
       display: grid;
       grid-template-columns: 34px 1.4fr 1.2fr 1fr 1.6fr 1fr 32px;
-      gap: 8px;
-      padding: 11px 16px;
+      gap: 10px;
+      padding: 12px 18px;
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: .05em;
       color: var(--ink-faint);
       border-bottom: 1px solid var(--border);
+      min-width: 720px;
+      box-sizing: border-box;
     }
 
     .order-row {
@@ -174,10 +188,12 @@
     .order-summary {
       display: grid;
       grid-template-columns: 34px 1.4fr 1.2fr 1fr 1.6fr 1fr 32px;
-      gap: 8px;
-      padding: 14px 16px;
+      gap: 10px;
+      padding: 14px 18px;
       align-items: center;
       cursor: pointer;
+      min-width: 720px;
+      box-sizing: border-box;
     }
 
     .order-summary:hover {
@@ -469,8 +485,8 @@
 
     .field-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 4px 14px;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px 14px;
     }
 
     .field-grid .field {
