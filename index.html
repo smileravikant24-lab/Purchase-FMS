@@ -956,7 +956,7 @@
         <button class="btn ghost small" onclick="resyncSeed()" title="Force a sync right now">&#8635; Resync from
           Purchase Form</button>
         <button class="btn ghost small" onclick="initSheetColumns()"
-          title="Rearrange columns in Google Sheet Orders (Readable) according to new layout with PO6 (GR Copy) and PO7 (Delivery complete hone ke baad mill invoice wapis office mangna) placed at the end">&#9638; Rearrange Sheet Columns</button>
+          title="Rearrange columns in Google Sheet Orders (Readable) according to new layout with PO7 (GR Copy) placed at the end">&#9638; Rearrange Sheet Columns</button>
         <button class="btn ghost small" onclick="dedupeOrders()"
           title="Remove duplicate PO rows, keeping the most complete version">Clean up duplicates</button>
         <button class="btn ghost small" onclick="backfillFields()"
@@ -1103,12 +1103,13 @@
       { key: 'PO2', label: 'Mill confirms', hours: 24, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: ['Confirmation PDF'] },
       { key: 'PO3', label: 'Dispatch + invoice', hours: 48, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: ['Packing List', 'Invoice PDF'] },
       { key: 'PO4', label: 'Driver follow-up', hours: 72, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: [] },
-      { key: 'PO5', label: 'Warehouse delivery', hours: 96, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: ['Godown Slip'] },
-      { key: 'PO6', label: 'GR copy', hours: 120, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: ['GR Copy'] },
-      { key: 'PO7', label: 'Delivery complete hone ke baad mill invoice wapis office mangna', hours: 144, doerName: 'Ms. Pooja', doerEmails: ['poojasatijapaper@gmail.com'], docs: [] }
+      { key: 'PO5', label: 'Qty & Cost confirmation', hours: 96, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: [] },
+      { key: 'PO6', label: 'Warehouse delivery', hours: 120, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: ['Godown Slip'] },
+      { key: 'PO7', label: 'GR copy', hours: 144, doerName: 'Mr. Sandeep Dhawan', doerEmails: ['satijapaper@gmail.com'], docs: ['GR Copy'] },
+      { key: 'PO8', label: 'Delivery complete hone ke baad mill invoice wapis office mangna', hours: 168, doerName: 'Ms. Pooja', doerEmails: ['poojasatijapaper@gmail.com'], docs: [] }
     ];
       
-    const MANDATORY_DOCS = { PO2: ['Confirmation PDF'], PO3: ['Invoice PDF'], PO6: ['GR Copy'] };
+    const MANDATORY_DOCS = { PO2: ['Confirmation PDF'], PO3: ['Invoice PDF'], PO7: ['GR Copy'] };
     const PURCHASE_FORM_URL = 'https://docs.google.com/spreadsheets/d/1bzFrGTL-oaGrrjyXgI8WJuKOzgJG2-9jcD8r80QR73w/edit';
     let currentUser = 'all';
     let pendingDocs = {};
@@ -1309,16 +1310,16 @@
         let actual = i === 0 ? (o.createdAt || Date.now()) : null;
         let planned = (o.createdAt || Date.now()) + s.hours * 3600 * 1000;
 
-        if (s.key === 'PO7') {
+        if (s.key === 'PO8') {
           if (isTransferred) {
             status = 'skipped';
             planned = null;
-          } else if (o.steps && o.steps.PO5 && o.steps.PO5.actual) {
-            planned = o.steps.PO5.actual + (5 * 24 * 3600 * 1000);
+          } else if (o.steps && o.steps.PO6 && o.steps.PO6.actual) {
+            planned = o.steps.PO6.actual + (5 * 24 * 3600 * 1000);
           } else {
             planned = null;
           }
-        } else if (isTransferred && (s.key === 'PO4' || s.key === 'PO5' || s.key === 'PO6')) {
+        } else if (isTransferred && (s.key === 'PO4' || s.key === 'PO6' || s.key === 'PO7' || s.key === 'PO8')) {
           status = 'skipped';
           planned = null;
         }
@@ -1327,7 +1328,7 @@
           status: status,
           planned: planned,
           actual: actual,
-          isCheckBill: s.key === 'PO7' ? true : undefined
+          isCheckBill: s.key === 'PO8' ? true : undefined
         };
       });
       return steps;
@@ -1374,98 +1375,69 @@
           if (!o.steps || typeof o.steps !== 'object' || Object.keys(o.steps).length === 0) {
             o.steps = buildStepsForOrder(o);
           } else {
+            // Seamlessly migrate legacy schemas (6-step or 7-step) to 8 steps:
+            if (!o.steps.PO8) {
+              if (o.steps.PO6 && o.steps.PO6.isCheckBill && !o.steps.PO7) {
+                o.steps.PO7 = o.steps.PO6;
+                o.steps.PO6 = null;
+              }
+
+              o.steps.PO8 = o.steps.PO7 || { status: 'pending', planned: null, actual: null, isCheckBill: true };
+              o.steps.PO8.isCheckBill = true;
+
+              o.steps.PO7 = o.steps.PO6 || { status: 'pending', planned: null, actual: null, docs: {} };
+
+              o.steps.PO6 = o.steps.PO5 || { status: 'pending', planned: null, actual: null, docs: {} };
+
+              const grDoc = (o.steps.PO6 && o.steps.PO6.docs && (o.steps.PO6.docs['GR Copy'] || o.steps.PO6.docs['GR Signed Copy'])) || null;
+              if (grDoc && (!o.steps.PO7.docs || !o.steps.PO7.docs['GR Copy'])) {
+                o.steps.PO7.docs = o.steps.PO7.docs || {};
+                o.steps.PO7.docs['GR Copy'] = grDoc;
+                o.steps.PO7.status = 'done';
+                if (o.steps.PO6.docs) delete o.steps.PO6.docs['GR Copy'];
+              }
+
+              const p3Done = o.steps.PO3 && o.steps.PO3.status === 'done';
+              o.steps.PO5 = {
+                status: p3Done ? 'done' : 'pending',
+                planned: p3Done ? o.steps.PO3.actual : ((o.createdAt || Date.now()) + 96 * 3600 * 1000),
+                actual: p3Done ? o.steps.PO3.actual : null,
+                insurance: (o.steps.PO3 && o.steps.PO3.insurance !== undefined) ? o.steps.PO3.insurance : '',
+                freight: (o.steps.PO3 && o.steps.PO3.freight !== undefined) ? o.steps.PO3.freight : ''
+              };
+            }
+
             STEPS.forEach(s => {
               if (!o.steps[s.key]) {
                 o.steps[s.key] = {
                   status: s.key === 'PO1' ? 'done' : 'pending',
                   planned: (o.createdAt || Date.now()) + s.hours * 3600 * 1000,
-                  actual: s.key === 'PO1' ? (o.createdAt || Date.now()) : null
+                  actual: s.key === 'PO1' ? (o.createdAt || Date.now()) : null,
+                  isCheckBill: s.key === 'PO8' ? true : undefined
                 };
               }
             });
-          }
-          // Seamlessly migrate schema to PO6 (GR Copy) & PO7 (Mill invoice return)
-          if (o.steps) {
-            // 1. If PO6 currently holds the Check Bill step (isCheckBill === true), move it to PO7
-            if (o.steps.PO6 && o.steps.PO6.isCheckBill && !o.steps.PO7) {
-              o.steps.PO7 = o.steps.PO6;
-              o.steps.PO6 = null;
-            }
 
-            // 2. Ensure PO5 preserves E-Way Bill Number from older schemas if present in PO6
-            if (o.steps.PO5 && o.steps.PO6 && o.steps.PO6.ewayBillNumber && !o.steps.PO5.ewayBillNumber) {
-              o.steps.PO5.ewayBillNumber = o.steps.PO6.ewayBillNumber;
-            }
-
-            // 3. Ensure PO6 is set up as GR copy
-            if (!o.steps.PO6) {
-              const grDoc = (o.steps.PO5 && o.steps.PO5.docs && o.steps.PO5.docs['GR Copy']) || null;
-              const isTransferred = isTransferNA(o, 'PO6');
-              if (isTransferred) {
-                o.steps.PO6 = { status: 'skipped', planned: null, actual: null, docs: {} };
-              } else if (grDoc) {
-                o.steps.PO6 = {
-                  status: 'done',
-                  planned: o.steps.PO5 && o.steps.PO5.actual ? o.steps.PO5.actual + (24 * 3600 * 1000) : null,
-                  actual: o.steps.PO5 && o.steps.PO5.actual ? o.steps.PO5.actual : (o.createdAt || Date.now()),
-                  docs: { 'GR Copy': grDoc }
-                };
-              } else if (o.steps.PO5 && o.steps.PO5.status === 'done' && o.steps.PO5.actual) {
-                o.steps.PO6 = {
-                  status: 'pending',
-                  planned: o.steps.PO5.actual + (24 * 3600 * 1000),
-                  actual: null,
-                  docs: {}
-                };
-              } else {
-                o.steps.PO6 = {
-                  status: 'pending',
-                  planned: (o.createdAt || Date.now()) + (120 * 3600 * 1000),
-                  actual: null,
-                  docs: {}
-                };
+            if (o.steps.PO3 && o.steps.PO3.transferStatus === 'Yes') {
+              ['PO4', 'PO6', 'PO7', 'PO8'].forEach(k => {
+                if (o.steps[k]) {
+                  o.steps[k].status = 'skipped';
+                  o.steps[k].planned = null;
+                  o.steps[k].actual = null;
+                }
+              });
+              if (o.steps.PO8) o.steps.PO8.isCheckBill = true;
+            } else {
+              if (o.steps.PO5 && o.steps.PO5.actual && o.steps.PO6 && o.steps.PO6.status !== 'done' && !o.steps.PO6.planned) {
+                o.steps.PO6.planned = o.steps.PO5.actual + (24 * 3600 * 1000);
               }
-            }
-
-            // Clean up GR Copy from PO5 docs once it is safely on PO6
-            if (o.steps.PO5 && o.steps.PO5.docs && o.steps.PO5.docs['GR Copy']) {
-              if (o.steps.PO6 && (!o.steps.PO6.docs || !o.steps.PO6.docs['GR Copy'])) {
-                o.steps.PO6.docs = o.steps.PO6.docs || {};
-                o.steps.PO6.docs['GR Copy'] = o.steps.PO5.docs['GR Copy'];
-                o.steps.PO6.status = 'done';
-              }
-              delete o.steps.PO5.docs['GR Copy'];
-            }
-
-            // 4. Ensure PO7 is set up as Mill Invoice Return (isCheckBill)
-            if (!o.steps.PO7) {
-              const isTransferred = isTransferNA(o, 'PO7');
-              if (isTransferred) {
-                o.steps.PO7 = { status: 'skipped', planned: null, actual: null, isCheckBill: true };
-              } else if (o.steps.PO5 && o.steps.PO5.actual) {
-                o.steps.PO7 = {
-                  status: 'pending',
-                  planned: o.steps.PO5.actual + (5 * 24 * 3600 * 1000),
-                  actual: null,
-                  isCheckBill: true
-                };
-              } else {
-                o.steps.PO7 = {
-                  status: 'pending',
-                  planned: null,
-                  actual: null,
-                  isCheckBill: true
-                };
-              }
-            } else if (o.steps.PO7.status === 'pending') {
-              const isTransferred = isTransferNA(o, 'PO7');
-              if (isTransferred) {
-                o.steps.PO7.status = 'skipped';
-                o.steps.PO7.planned = null;
-              } else if (o.steps.PO5 && o.steps.PO5.actual) {
-                o.steps.PO7.planned = o.steps.PO5.actual + (5 * 24 * 3600 * 1000);
-              } else {
-                o.steps.PO7.planned = null;
+              if (o.steps.PO6 && o.steps.PO6.actual) {
+                if (o.steps.PO7 && o.steps.PO7.status !== 'done' && !o.steps.PO7.planned) {
+                  o.steps.PO7.planned = o.steps.PO6.actual + (24 * 3600 * 1000);
+                }
+                if (o.steps.PO8 && o.steps.PO8.status !== 'done' && !o.steps.PO8.planned) {
+                  o.steps.PO8.planned = o.steps.PO6.actual + (5 * 24 * 3600 * 1000);
+                }
               }
             }
           }
@@ -1684,7 +1656,7 @@
       return (o.items || []).reduce((s, i) => s + (Number(i.orderQty) || 0) * (Number(i.rate) || 0), 0);
     }
     function isTransferNA(o, key) {
-      return (key === 'PO4' || key === 'PO5' || key === 'PO6' || key === 'PO7')
+      return (key === 'PO4' || key === 'PO6' || key === 'PO7' || key === 'PO8')
         && o && o.steps && o.steps.PO3 && o.steps.PO3.transferStatus === 'Yes';
     }
     function stepIsDone(o, key) {
@@ -1796,7 +1768,7 @@
       const selPrefix = `sel-${orderId}-${stepKey}-`;
       const qtyPrefix = `inv-${orderId}-`;
       Object.keys(draftValues).forEach(id => {
-        if (id.startsWith(fieldPrefix) || id.startsWith(selPrefix) || (stepKey === 'PO3' && id.startsWith(qtyPrefix))) delete draftValues[id];
+        if (id.startsWith(fieldPrefix) || id.startsWith(selPrefix) || ((stepKey === 'PO5' || stepKey === 'PO3') && id.startsWith(qtyPrefix))) delete draftValues[id];
       });
       persistDrafts();
     }
@@ -1804,23 +1776,24 @@
       Object.keys(draftValues).forEach(id => {
         const el = document.getElementById(id);
         if (el) {
-          // If this is a cost mode select (sel-PO-PO3-field), check if the server order has an actual positive amount
-          if (id.startsWith('sel-') && id.includes('-PO3-')) {
+          // If this is a cost mode select (sel-PO-PO5/PO3-field), check if the server order has an actual positive amount
+          if (id.startsWith('sel-') && (id.includes('-PO5-') || id.includes('-PO3-'))) {
             const parts = id.split('-');
             const orderId = parts[1];
             const field = parts[3];
             const ord = orders.find(x => String(x.id).trim() === orderId);
-            const serverVal = ord && ((ord.steps && ord.steps.PO3 && ord.steps.PO3[field]) || ord[field]);
+            const serverVal = ord && ((ord.steps && ord.steps.PO5 && ord.steps.PO5[field]) || (ord.steps && ord.steps.PO3 && ord.steps.PO3[field]) || ord[field]);
             // If server has a real numeric amount > 0, do NOT let a stale 'Nil' draft override it!
             if (serverVal && typeof serverVal === 'number' && serverVal > 0 && draftValues[id] === 'Nil') {
               delete draftValues[id];
+              delete draftValues[`fld-${orderId}-PO5-${field}`];
               delete draftValues[`fld-${orderId}-PO3-${field}`];
               persistDrafts();
               return;
             }
           }
           el.value = draftValues[id];
-          if (id.startsWith('sel-') && id.includes('-PO3-')) {
+          if (id.startsWith('sel-') && (id.includes('-PO5-') || id.includes('-PO3-'))) {
             const parts = id.split('-');
             const orderId = parts[1];
             const field = parts[3];
@@ -1891,8 +1864,8 @@
     }
 
     function handleCostModeChange(orderId, field, skipDraft) {
-      const sel = document.getElementById(`sel-${orderId}-PO3-${field}`);
-      const inp = document.getElementById(`fld-${orderId}-PO3-${field}`);
+      const sel = document.getElementById(`sel-${orderId}-PO5-${field}`) || document.getElementById(`sel-${orderId}-PO3-${field}`);
+      const inp = document.getElementById(`fld-${orderId}-PO5-${field}`) || document.getElementById(`fld-${orderId}-PO3-${field}`);
       const badge = document.getElementById(`badge-nil-${orderId}-${field}`);
       const err = document.getElementById(`err-${orderId}-${field}`);
       if (!sel) return;
@@ -1937,7 +1910,7 @@
     }
 
     function renderCostField(o, field, label) {
-      const st = (o.steps && o.steps.PO3) || {};
+      const st = (o.steps && o.steps.PO5) || (o.steps && o.steps.PO3) || {};
       const hasVal = v => v !== undefined && v !== null && v !== '';
       const val = hasVal(st[field]) ? st[field] : (hasVal(o[field]) ? o[field] : '');
       
@@ -1972,14 +1945,14 @@
             <span style="font-size:11px; font-weight:normal; color:var(--ink-muted);">(Nil ya Amount select karein)</span>
           </label>
           <div style="display:flex; gap:6px; align-items:center;">
-            <select id="sel-${o.id}-PO3-${field}" 
+            <select id="sel-${o.id}-PO5-${field}" 
                     style="width:115px; flex-shrink:0; font-weight:600; background:#fff;" 
                     onchange="handleCostModeChange('${o.id}', '${field}')">
               <option value="">-- Select --</option>
               <option value="Nil" ${mode === 'Nil' ? 'selected' : ''}>Nil</option>
               <option value="Amount" ${mode === 'Amount' ? 'selected' : ''}>Amount (₹)</option>
             </select>
-            <input type="number" id="fld-${o.id}-PO3-${field}" 
+            <input type="number" id="fld-${o.id}-PO5-${field}" 
                    value="${mode === 'Amount' ? amount : ''}" 
                    step="0.01" min="0.01" 
                    placeholder="Enter amount (₹)" 
@@ -1996,27 +1969,8 @@
       `;
     }
 
-    // PO3's full confirmation UI (item qty + transport + invoice + costs), shared
-    // by the compact task-card view and the full order-detail view so both stay
-    // in sync. Insurance/Freight prefill from the order-level value backfilled
-    // from the Purchase Form, with a hint showing that source value alongside
-    // the box being confirmed.
+    // PO3: Transport details + Invoice details
     function po3ConfirmSection(o) {
-      const invRows = (o.items || []).map(it => {
-        const val = (it.invoiceQty !== null && it.invoiceQty !== undefined) ? it.invoiceQty : it.orderQty;
-        return `
-        <div class="inv-row">
-          <div class="inv-info">
-            <div class="inv-name">${it.product}</div>
-            <span class="field-hint">Order qty: <b>${it.orderQty} ${it.unit}</b></span>
-          </div>
-          <div class="inv-input-wrap">
-            <input type="number" id="inv-${o.id}-${it.id}" value="${val}" step="0.01" placeholder="Invoice qty" oninput="noteDraft(this)">
-            <span class="mono" style="font-size:12px; color:var(--ink-muted); min-width:24px;">${it.unit}</span>
-          </div>
-        </div>`;
-      }).join('');
-
       const hasVal = v => v !== undefined && v !== null && v !== '';
       const p3 = (o.steps && o.steps.PO3) || {};
       const PF_SOURCE = { vehicleNumber: 'vehicleNumber', transporterName: 'transportName' };
@@ -2041,10 +1995,31 @@
       };
 
       return `<div class="confirm-box">
-    <div class="confirm-group">Invoice qty &middot; item-wise</div>
-    ${invRows}
     ${fieldGroup('Transport', [['vehicleNumber', 'Vehicle number'], ['driverNumber', 'Driver mobile number', 'tel', 'maxlength="10" pattern="[0-9]{10}" inputmode="numeric" placeholder="10-digit mobile no."'], ['transporterName', 'Transporter name']])}
     ${fieldGroup('Invoice', [['invoiceNumber', 'Invoice number'], ['invoiceDate', 'Invoice date', 'date'], ['invoiceCreditDays', 'Credit days', 'number'], ['invoiceAmount', 'Invoice amount', 'number'], ['transferStatus', 'Transfer status (drop?)', 'select', ['No', 'Yes']]])}
+  </div>`;
+    }
+
+    // PO5: Qty confirmation (item-wise) + Costs confirmation (Insurance & Freight)
+    function po5ConfirmSection(o) {
+      const invRows = (o.items || []).map(it => {
+        const val = (it.invoiceQty !== null && it.invoiceQty !== undefined) ? it.invoiceQty : it.orderQty;
+        return `
+        <div class="inv-row">
+          <div class="inv-info">
+            <div class="inv-name">${it.product}</div>
+            <span class="field-hint">Order qty: <b>${it.orderQty} ${it.unit}</b></span>
+          </div>
+          <div class="inv-input-wrap">
+            <input type="number" id="inv-${o.id}-${it.id}" value="${val}" step="0.01" placeholder="Invoice qty" oninput="noteDraft(this)">
+            <span class="mono" style="font-size:12px; color:var(--ink-muted); min-width:24px;">${it.unit}</span>
+          </div>
+        </div>`;
+      }).join('');
+
+      return `<div class="confirm-box">
+    <div class="confirm-group">Invoice qty &middot; item-wise</div>
+    ${invRows}
     <div class="confirm-group">Costs &middot; confirm from Purchase Form</div>
     <div class="field-grid">
       ${renderCostField(o, 'insurance', 'Insurance')}
@@ -2070,23 +2045,24 @@
       }).join('');
       const po3Section = s.key === 'PO3' ? po3ConfirmSection(o) : '';
       const po4Fields = s.key === 'PO4' ? `<div class="doc-row"><span>Driver status</span><input type="text" id="fld-${o.id}-PO4-driverStatus" oninput="noteDraft(this)"></div>` : '';
-      const po5Fields = s.key === 'PO5' ? `
+      const po5Section = s.key === 'PO5' ? po5ConfirmSection(o) : '';
+      const po6Fields = s.key === 'PO6' ? `
         <div class="doc-row" style="background:#FFF9EB; padding:8px 10px; border-radius:6px; border:1px solid #FFE0A3; margin:8px 0;">
           <span style="font-weight:600; color:#7A4100; font-size:12.5px;">E-Way Bill No. (12 digits) *</span>
-          <input type="text" id="fld-${o.id}-PO5-ewayBillNumber" maxlength="12" pattern="[0-9]{12}" inputmode="numeric" placeholder="Enter 12-digit E-Way Bill Number" value="${(o.steps.PO5 && o.steps.PO5.ewayBillNumber) || ''}" oninput="this.value=this.value.replace(/[^0-9]/g,'');noteDraft(this)" style="font-family:'JetBrains Mono',monospace; font-weight:600; font-size:13px; background:#fff;">
+          <input type="text" id="fld-${o.id}-PO6-ewayBillNumber" maxlength="12" pattern="[0-9]{12}" inputmode="numeric" placeholder="Enter 12-digit E-Way Bill Number" value="${(o.steps.PO6 && o.steps.PO6.ewayBillNumber) || (o.steps.PO5 && o.steps.PO5.ewayBillNumber) || ''}" oninput="this.value=this.value.replace(/[^0-9]/g,'');noteDraft(this)" style="font-family:'JetBrains Mono',monospace; font-weight:600; font-size:13px; background:#fff;">
         </div>
         <div class="doc-row" style="background:#F0F7F4; padding:8px 10px; border-radius:6px; border:1px solid #C2E2D6; margin:8px 0;">
           <span style="font-weight:600; color:#085041; font-size:12.5px;">Confirmation of Delivery Date *</span>
-          <input type="date" id="fld-${o.id}-PO5-deliveryConfirmationDate" value="${(o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || ''}" oninput="noteDraft(this)" style="font-family:inherit; font-weight:600; font-size:13px; background:#fff; padding:6px 10px; border:1px solid var(--border); border-radius:6px;">
+          <input type="date" id="fld-${o.id}-PO6-deliveryConfirmationDate" value="${(o.steps.PO6 && o.steps.PO6.deliveryConfirmationDate) || (o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || ''}" oninput="noteDraft(this)" style="font-family:inherit; font-weight:600; font-size:13px; background:#fff; padding:6px 10px; border:1px solid var(--border); border-radius:6px;">
         </div>` : '';
-      const po7Fields = s.key === 'PO7' && o.steps && o.steps.PO5 && o.steps.PO5.actual ? `
+      const po8Fields = s.key === 'PO8' && o.steps && o.steps.PO6 && o.steps.PO6.actual ? `
         <div class="doc-row" style="background:#F0F7F4; padding:8px 10px; border-radius:6px; border:1px solid #C2E2D6; margin:8px 0; font-size:12.5px; color:#085041;">
-          <span style="font-weight:600;">PO5 Delivery Completed:</span> ${fmtDate(o.steps.PO5.actual)}
+          <span style="font-weight:600;">PO6 Delivery Completed:</span> ${fmtDate(o.steps.PO6.actual)}
         </div>` : '';
 
       const poDateStr = fmtPoDate(o.poDate, o.createdAt);
       const isTransferred = isTransferNA(o, s.key);
-      const plannedSub = isTransferred ? 'Transferred to other party' : (st.planned ? `Planned: ${fmtDate(st.planned)} ${delayText(st)}` : (s.key === 'PO7' ? 'Planned: 5 days after PO5 delivery' : ''));
+      const plannedSub = isTransferred ? 'Transferred to other party' : (st.planned ? `Planned: ${fmtDate(st.planned)} ${delayText(st)}` : (s.key === 'PO8' ? 'Planned: 5 days after PO6 delivery' : ''));
       const invInfo = getOrderInvoice(o);
       const invNo = invInfo.invNo;
       const invDate = invInfo.invDate;
@@ -2106,7 +2082,7 @@
     </div>
     <div class="task-sub">${o.mill}${plannedSub ? ' &middot; ' + plannedSub : ''}</div>
     <div class="task-items">${itemsLine}</div>
-    ${po3Section}${po4Fields}${po5Fields}${po7Fields}${docInputs}
+    ${po3Section}${po4Fields}${po5Section}${po6Fields}${po8Fields}${docInputs}
     <button class="btn small" id="markdone-${o.id}-${s.key}" style="margin-top:8px;" onclick="completeStep('${o.id}','${s.key}')">Mark done</button>
   </div>`;
     }
@@ -2208,8 +2184,8 @@
       }
 
       const poDateStr = fmtPoDate(o.poDate, o.createdAt);
-      const ewayNo = (o.steps && o.steps.PO5 && o.steps.PO5.ewayBillNumber) || (o.steps && o.steps.PO6 && o.steps.PO6.ewayBillNumber) || '';
-      const deliveryConf = (o.steps && o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || '';
+      const ewayNo = (o.steps && o.steps.PO6 && o.steps.PO6.ewayBillNumber) || (o.steps && o.steps.PO5 && o.steps.PO5.ewayBillNumber) || '';
+      const deliveryConf = (o.steps && o.steps.PO6 && o.steps.PO6.deliveryConfirmationDate) || (o.steps && o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || '';
       const invInfo = getOrderInvoice(o);
       const invNo = invInfo.invNo;
       const invDate = invInfo.invDate;
@@ -2260,7 +2236,7 @@
         if (stepIsDone(o, s.key)) cls += ' done';
         else if (i === idx) cls += ' current';
         const plannedLine = (naSkip || !st.planned)
-          ? (naSkip ? '' : (s.key === 'PO7' ? `<div class="time" style="color:var(--ink-faint); font-style:italic;">Planned: 5 days after PO5 delivery</div>` : ''))
+          ? (naSkip ? '' : (s.key === 'PO8' ? `<div class="time" style="color:var(--ink-faint); font-style:italic;">Planned: 5 days after PO6 delivery</div>` : ''))
           : `<div class="time">Planned: ${fmtDate(st.planned)}</div>`;
         const doneLine = (st.status === 'done'
           ? `<div class="time">Done: ${fmtDate(st.actual)}</div>`
@@ -2269,6 +2245,16 @@
             : `<div class="time ${overdue ? 'late' : ''}">Done: &mdash;${overdue ? ' (overdue)' : ''}</div>`) + (naSkip ? '' : delayText(st));
         let extraFieldsHtml = '';
         if (!naSkip && s.key === 'PO3') {
+          const hasVal = v => v !== undefined && v !== null && v !== '';
+          const rows = [['Vehicle', st.vehicleNumber], ['Driver', st.driverNumber], ['Transporter', st.transporterName],
+          ['Invoice no.', st.invoiceNumber], ['Invoice date', st.invoiceDate], ['Credit days (invoice)', st.invoiceCreditDays],
+          ['Invoice amount', hasVal(st.invoiceAmount) ? fmtMoney(st.invoiceAmount) : ''],
+          ['Transfer status', st.transferStatus]].filter(([, v]) => hasVal(v));
+          if (rows.length) extraFieldsHtml = `<div class="ts" style="margin-top:4px; line-height:1.6;">${rows.map(([k, v]) => `${k}: ${v}`).join('<br>')}</div>`;
+        } else if (s.key === 'PO4') {
+          const rows = [['Lead time', st.leadTime], ['Driver status', st.driverStatus]].filter(([, v]) => v);
+          if (rows.length) extraFieldsHtml = `<div class="ts" style="margin-top:4px; line-height:1.6;">${rows.map(([k, v]) => `${k}: ${v}`).join('<br>')}</div>`;
+        } else if (!naSkip && s.key === 'PO5') {
           const hasVal = v => v !== undefined && v !== null && v !== '';
           const costLine = (confirmed, quoted) => {
             if (!hasVal(confirmed)) return '';
@@ -2282,18 +2268,16 @@
             const differs = quotedDisplay && confDisplay.toLowerCase() !== quotedDisplay.toLowerCase();
             return confDisplay + (differs ? ` (Purchase Form: ${quotedDisplay})` : '');
           };
-          const rows = [['Vehicle', st.vehicleNumber], ['Driver', st.driverNumber], ['Transporter', st.transporterName],
-          ['Invoice no.', st.invoiceNumber], ['Invoice date', st.invoiceDate], ['Credit days (invoice)', st.invoiceCreditDays],
-          ['Invoice amount', hasVal(st.invoiceAmount) ? fmtMoney(st.invoiceAmount) : ''],
-          ['Transfer status', st.transferStatus], ['Insurance', costLine(st.insurance, o.insurance)],
-          ['Freight', costLine(st.freight, o.freight)]].filter(([, v]) => hasVal(v));
+          const confInsurance = (st.insurance !== undefined && st.insurance !== '') ? st.insurance : (o.steps && o.steps.PO3 && o.steps.PO3.insurance);
+          const confFreight = (st.freight !== undefined && st.freight !== '') ? st.freight : (o.steps && o.steps.PO3 && o.steps.PO3.freight);
+          const rows = [
+            ['Insurance', costLine(confInsurance, o.insurance)],
+            ['Freight', costLine(confFreight, o.freight)]
+          ].filter(([, v]) => hasVal(v));
           if (rows.length) extraFieldsHtml = `<div class="ts" style="margin-top:4px; line-height:1.6;">${rows.map(([k, v]) => `${k}: ${v}`).join('<br>')}</div>`;
-        } else if (s.key === 'PO4') {
-          const rows = [['Lead time', st.leadTime], ['Driver status', st.driverStatus]].filter(([, v]) => v);
-          if (rows.length) extraFieldsHtml = `<div class="ts" style="margin-top:4px; line-height:1.6;">${rows.map(([k, v]) => `${k}: ${v}`).join('<br>')}</div>`;
-        } else if (!naSkip && s.key === 'PO5') {
-          const ewayVal = st.ewayBillNumber || '';
-          const delivVal = st.deliveryConfirmationDate || '';
+        } else if (!naSkip && s.key === 'PO6') {
+          const ewayVal = st.ewayBillNumber || (o.steps && o.steps.PO5 && o.steps.PO5.ewayBillNumber) || '';
+          const delivVal = st.deliveryConfirmationDate || (o.steps && o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || '';
           extraFieldsHtml = `
             <div class="ts" style="margin-top:6px; line-height:1.5; padding:8px 10px; background:#F8FAF6; border-radius:6px; border:1px solid #D6DDD0;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
@@ -2308,12 +2292,12 @@
                 <div style="font-weight:600; font-size:12px; color:var(--ink); margin-top:2px;">${delivVal ? delivVal : '<span style="color:var(--ink-faint); font-weight:normal; font-style:italic;">Not confirmed yet</span>'}</div>
               </div>
             </div>`;
-        } else if (!naSkip && s.key === 'PO7') {
-          const po5Actual = o.steps && o.steps.PO5 && o.steps.PO5.actual;
-          if (po5Actual) {
+        } else if (!naSkip && s.key === 'PO8') {
+          const po6Actual = (o.steps && o.steps.PO6 && o.steps.PO6.actual) || (o.steps && o.steps.PO5 && o.steps.PO5.actual);
+          if (po6Actual) {
             extraFieldsHtml = `
               <div class="ts" style="margin-top:6px; line-height:1.5; padding:6px 8px; background:#F0F7F4; border-radius:6px; border:1px solid #C2E2D6; font-size:11.5px; color:#085041;">
-                <span style="font-weight:600;">PO5 Warehouse Delivery:</span> ${fmtDate(po5Actual)}
+                <span style="font-weight:600;">PO6 Warehouse Delivery:</span> ${fmtDate(po6Actual)}
               </div>`;
           }
         }
@@ -2330,18 +2314,19 @@
           }).join('');
           const po3Section = s.key === 'PO3' ? po3ConfirmSection(o) : '';
           const po4Fields = s.key === 'PO4' ? `<div class="doc-row"><span>Driver status</span><input type="text" id="fld-${o.id}-PO4-driverStatus" oninput="noteDraft(this)"></div>` : '';
-          const po5Fields = s.key === 'PO5' ? `
+          const po5Section = s.key === 'PO5' ? po5ConfirmSection(o) : '';
+          const po6Fields = s.key === 'PO6' ? `
             <div class="doc-row" style="background:#FFF9EB; padding:8px 10px; border-radius:6px; border:1px solid #FFE0A3; margin:8px 0;">
               <span style="font-weight:600; color:#7A4100; font-size:12.5px;">E-Way Bill No. (12 digits) *</span>
-              <input type="text" id="fld-${o.id}-PO5-ewayBillNumber" maxlength="12" pattern="[0-9]{12}" inputmode="numeric" placeholder="Enter 12-digit E-Way Bill Number" value="${(o.steps.PO5 && o.steps.PO5.ewayBillNumber) || ''}" oninput="this.value=this.value.replace(/[^0-9]/g,'');noteDraft(this)" style="font-family:'JetBrains Mono',monospace; font-weight:600; font-size:13px; background:#fff;">
+              <input type="text" id="fld-${o.id}-PO6-ewayBillNumber" maxlength="12" pattern="[0-9]{12}" inputmode="numeric" placeholder="Enter 12-digit E-Way Bill Number" value="${(o.steps.PO6 && o.steps.PO6.ewayBillNumber) || (o.steps.PO5 && o.steps.PO5.ewayBillNumber) || ''}" oninput="this.value=this.value.replace(/[^0-9]/g,'');noteDraft(this)" style="font-family:'JetBrains Mono',monospace; font-weight:600; font-size:13px; background:#fff;">
             </div>
             <div class="doc-row" style="background:#F0F7F4; padding:8px 10px; border-radius:6px; border:1px solid #C2E2D6; margin:8px 0;">
               <span style="font-weight:600; color:#085041; font-size:12.5px;">Confirmation of Delivery Date *</span>
-              <input type="date" id="fld-${o.id}-PO5-deliveryConfirmationDate" value="${(o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || ''}" oninput="noteDraft(this)" style="font-family:inherit; font-weight:600; font-size:13px; background:#fff; padding:6px 10px; border:1px solid var(--border); border-radius:6px;">
+              <input type="date" id="fld-${o.id}-PO6-deliveryConfirmationDate" value="${(o.steps.PO6 && o.steps.PO6.deliveryConfirmationDate) || (o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || ''}" oninput="noteDraft(this)" style="font-family:inherit; font-weight:600; font-size:13px; background:#fff; padding:6px 10px; border:1px solid var(--border); border-radius:6px;">
             </div>` : '';
           currentPanelHtml = `<div style="margin-top:14px; padding:14px 16px; border:1px solid var(--border); border-radius:10px; background:var(--surface);">
           <h4 style="margin:0 0 4px;">${s.key} &middot; ${s.label} &mdash; confirm</h4>
-          ${po3Section}${po4Fields}${po5Fields}${docInputs}
+          ${po3Section}${po4Fields}${po5Section}${po6Fields}${docInputs}
           <button class="btn small" id="markdone-${o.id}-${s.key}" style="margin-top:10px;" onclick="completeStep('${o.id}','${s.key}')">Mark done</button>
         </div>`;
         } else if (!naSkip && st.status === 'done') {
@@ -2465,43 +2450,10 @@
       const stepDef = STEPS.find(s => s.key === stepKey);
 
       if (stepKey === 'PO3') {
-        o.items.forEach(it => {
-          const el = document.getElementById(`inv-${orderId}-${it.id}`);
-          if (el && el.value !== '') it.invoiceQty = parseFloat(el.value);
-        });
         ['vehicleNumber', 'driverNumber', 'transporterName', 'invoiceNumber', 'invoiceDate', 'invoiceCreditDays', 'invoiceAmount', 'transferStatus'].forEach(field => {
           const el = document.getElementById(`fld-${orderId}-PO3-${field}`);
           if (el && el.value !== '') o.steps.PO3[field] = ['invoiceCreditDays', 'invoiceAmount'].includes(field) ? parseFloat(el.value) : el.value;
         });
-
-        // Insurance and Freight confirmation & strict validation (0 is strictly disallowed; Nil must be selected if no charge)
-        for (const f of ['insurance', 'freight']) {
-          const sel = document.getElementById(`sel-${orderId}-PO3-${f}`);
-          const inp = document.getElementById(`fld-${orderId}-PO3-${f}`);
-          const fLabel = f === 'insurance' ? 'Insurance' : 'Freight';
-
-          if (!sel || !sel.value) {
-            toast.warn(`Please select Nil or enter an amount for ${fLabel}.`, `${fLabel} Required`);
-            if (sel) sel.focus();
-            return;
-          }
-
-          if (sel.value === 'Nil') {
-            o.steps.PO3[f] = 'Nil';
-          } else if (sel.value === 'Amount') {
-            const rawVal = inp ? inp.value.trim() : '';
-            const num = parseFloat(rawVal);
-            if (!rawVal || isNaN(num) || num <= 0) {
-              toast.warn(`0 is not allowed for ${fLabel}. Please enter an amount greater than 0, or select Nil.`, `Invalid ${fLabel}`);
-              if (inp) {
-                inp.style.display = 'block';
-                inp.focus();
-              }
-              return;
-            }
-            o.steps.PO3[f] = num;
-          }
-        }
 
         if (o.steps.PO3.driverNumber && !/^\d{10}$/.test(o.steps.PO3.driverNumber)) {
           toast.warn('Driver mobile number must be exactly 10 digits.', 'Invalid Phone Number');
@@ -2517,8 +2469,47 @@
         }
       }
       if (stepKey === 'PO5') {
-        const ewayEl = document.getElementById(`fld-${orderId}-PO5-ewayBillNumber`);
-        const ewayVal = ewayEl ? ewayEl.value.trim() : (o.steps.PO5 && o.steps.PO5.ewayBillNumber) || '';
+        o.items.forEach(it => {
+          const el = document.getElementById(`inv-${orderId}-${it.id}`);
+          if (el && el.value !== '') it.invoiceQty = parseFloat(el.value);
+        });
+
+        // Insurance and Freight confirmation & strict validation (0 is strictly disallowed; Nil must be selected if no charge)
+        for (const f of ['insurance', 'freight']) {
+          const sel = document.getElementById(`sel-${orderId}-PO5-${f}`) || document.getElementById(`sel-${orderId}-PO3-${f}`);
+          const inp = document.getElementById(`fld-${orderId}-PO5-${f}`) || document.getElementById(`fld-${orderId}-PO3-${f}`);
+          const fLabel = f === 'insurance' ? 'Insurance' : 'Freight';
+
+          if (!sel || !sel.value) {
+            toast.warn(`Please select Nil or enter an amount for ${fLabel}.`, `${fLabel} Required`);
+            if (sel) sel.focus();
+            return;
+          }
+
+          if (sel.value === 'Nil') {
+            if (!o.steps.PO5) o.steps.PO5 = {};
+            o.steps.PO5[f] = 'Nil';
+            if (o.steps.PO3) o.steps.PO3[f] = 'Nil';
+          } else if (sel.value === 'Amount') {
+            const rawVal = inp ? inp.value.trim() : '';
+            const num = parseFloat(rawVal);
+            if (!rawVal || isNaN(num) || num <= 0) {
+              toast.warn(`0 is not allowed for ${fLabel}. Please enter an amount greater than 0, or select Nil.`, `Invalid ${fLabel}`);
+              if (inp) {
+                inp.style.display = 'block';
+                inp.focus();
+              }
+              return;
+            }
+            if (!o.steps.PO5) o.steps.PO5 = {};
+            o.steps.PO5[f] = num;
+            if (o.steps.PO3) o.steps.PO3[f] = num;
+          }
+        }
+      }
+      if (stepKey === 'PO6') {
+        const ewayEl = document.getElementById(`fld-${orderId}-PO6-ewayBillNumber`) || document.getElementById(`fld-${orderId}-PO5-ewayBillNumber`);
+        const ewayVal = ewayEl ? ewayEl.value.trim() : ((o.steps.PO6 && o.steps.PO6.ewayBillNumber) || (o.steps.PO5 && o.steps.PO5.ewayBillNumber) || '');
         if (!ewayVal) {
           toast.warn('E-Way Bill Number is mandatory. Please enter a valid 12-digit number.', 'E-Way Bill Required');
           return;
@@ -2527,15 +2518,18 @@
           toast.warn('E-Way Bill Number must be exactly 12 digits (numeric only).', 'Invalid E-Way Bill No.');
           return;
         }
-        o.steps.PO5.ewayBillNumber = ewayVal;
+        if (!o.steps.PO6) o.steps.PO6 = {};
+        o.steps.PO6.ewayBillNumber = ewayVal;
+        if (o.steps.PO5) o.steps.PO5.ewayBillNumber = ewayVal;
 
-        const delivEl = document.getElementById(`fld-${orderId}-PO5-deliveryConfirmationDate`);
-        const delivVal = delivEl ? delivEl.value.trim() : (o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || '';
+        const delivEl = document.getElementById(`fld-${orderId}-PO6-deliveryConfirmationDate`) || document.getElementById(`fld-${orderId}-PO5-deliveryConfirmationDate`);
+        const delivVal = delivEl ? delivEl.value.trim() : ((o.steps.PO6 && o.steps.PO6.deliveryConfirmationDate) || (o.steps.PO5 && o.steps.PO5.deliveryConfirmationDate) || '');
         if (!delivVal) {
           toast.warn('Confirmation of Delivery Date is mandatory. Please select the delivery date.', 'Delivery Date Required');
           return;
         }
-        o.steps.PO5.deliveryConfirmationDate = delivVal;
+        o.steps.PO6.deliveryConfirmationDate = delivVal;
+        if (o.steps.PO5) o.steps.PO5.deliveryConfirmationDate = delivVal;
       }
 
       const uploaded = (pendingDocs[orderId] && pendingDocs[orderId][stepKey]) || {};
@@ -2577,13 +2571,12 @@
 
       o.steps[stepKey].status = 'done';
       o.steps[stepKey].actual = Date.now();
-      if (stepKey === 'PO7') o.steps.PO7.isCheckBill = true;
+      if (stepKey === 'PO8') o.steps.PO8.isCheckBill = true;
       if (Object.keys(docsFlag).length) o.steps[stepKey].docs = docsFlag;
       if (pendingDocs[orderId]) delete pendingDocs[orderId][stepKey];
 
       // If PO5 is marked done and transfer is No:
-      // PO6 (GR Copy) planned date = PO5 actual + 24 hours
-      // PO7 (Mill invoice return) planned date = PO5 actual + 5 days
+      // PO6 (Warehouse delivery) planned date = PO5 actual + 24 hours
       if (stepKey === 'PO5' && !isTransferNA(o, 'PO6')) {
         if (!o.steps.PO6) o.steps.PO6 = {};
         if (o.steps.PO6.status !== 'done') {
@@ -2591,24 +2584,36 @@
           o.steps.PO6.planned = o.steps.PO5.actual + (24 * 3600 * 1000);
           o.steps.PO6.actual = null;
         }
-        if (!o.steps.PO7) o.steps.PO7 = {};
-        if (o.steps.PO7.status !== 'done') {
-          o.steps.PO7.status = 'pending';
-          o.steps.PO7.planned = o.steps.PO5.actual + (5 * 24 * 3600 * 1000);
-          o.steps.PO7.actual = null;
-          o.steps.PO7.isCheckBill = true;
-        }
       }
 
-      // If PO6 is marked done and transfer is No, ensure PO7 has planned date
+      // If PO6 is marked done and transfer is No:
+      // PO7 (GR Copy) planned date = PO6 actual + 24 hours
+      // PO8 (Mill invoice return) planned date = PO6 actual + 5 days
       if (stepKey === 'PO6' && !isTransferNA(o, 'PO7')) {
         if (!o.steps.PO7) o.steps.PO7 = {};
         if (o.steps.PO7.status !== 'done') {
           o.steps.PO7.status = 'pending';
-          const baseTime = (o.steps.PO5 && o.steps.PO5.actual) || o.steps.PO6.actual;
-          o.steps.PO7.planned = baseTime + (5 * 24 * 3600 * 1000);
+          o.steps.PO7.planned = o.steps.PO6.actual + (24 * 3600 * 1000);
           o.steps.PO7.actual = null;
-          o.steps.PO7.isCheckBill = true;
+        }
+        if (!o.steps.PO8) o.steps.PO8 = {};
+        if (o.steps.PO8.status !== 'done') {
+          o.steps.PO8.status = 'pending';
+          o.steps.PO8.planned = o.steps.PO6.actual + (5 * 24 * 3600 * 1000);
+          o.steps.PO8.actual = null;
+          o.steps.PO8.isCheckBill = true;
+        }
+      }
+
+      // If PO7 is marked done and transfer is No, ensure PO8 has planned date
+      if (stepKey === 'PO7' && !isTransferNA(o, 'PO8')) {
+        if (!o.steps.PO8) o.steps.PO8 = {};
+        if (o.steps.PO8.status !== 'done') {
+          o.steps.PO8.status = 'pending';
+          const baseTime = (o.steps.PO6 && o.steps.PO6.actual) || o.steps.PO7.actual;
+          o.steps.PO8.planned = baseTime + (5 * 24 * 3600 * 1000);
+          o.steps.PO8.actual = null;
+          o.steps.PO8.isCheckBill = true;
         }
       }
 
@@ -2616,12 +2621,12 @@
       // through warehouse delivery/transporter follow-up - mark remaining steps
       // as skipped and clear planned dates so they display as "Not applicable" without dates.
       if (stepKey === 'PO3' && o.steps.PO3.transferStatus === 'Yes') {
-        const idx = STEPS.findIndex(s => s.key === 'PO3');
-        STEPS.slice(idx + 1).forEach(s => {
-          o.steps[s.key].status = 'skipped';
-          o.steps[s.key].planned = null;
-          o.steps[s.key].actual = null;
-          if (s.key === 'PO7') o.steps[s.key].isCheckBill = true;
+        ['PO4', 'PO6', 'PO7', 'PO8'].forEach(k => {
+          if (!o.steps[k]) o.steps[k] = {};
+          o.steps[k].status = 'skipped';
+          o.steps[k].planned = null;
+          o.steps[k].actual = null;
+          if (k === 'PO8') o.steps[k].isCheckBill = true;
         });
       }
 
@@ -2639,8 +2644,8 @@
       const o = orders.find(x => x.id === orderId);
       if (!o) return;
       if (!o.steps) o.steps = {};
-      if (!o.steps.PO5) o.steps.PO5 = { status: 'pending', planned: (o.createdAt || Date.now()) + 96 * 3600 * 1000 };
-      const current = o.steps.PO5.ewayBillNumber || '';
+      if (!o.steps.PO6) o.steps.PO6 = { status: 'pending', planned: (o.createdAt || Date.now()) + 120 * 3600 * 1000 };
+      const current = (o.steps.PO6 && o.steps.PO6.ewayBillNumber) || (o.steps.PO5 && o.steps.PO5.ewayBillNumber) || '';
 
       let backdrop = document.getElementById('ewayBillModalBackdrop');
       if (!backdrop) {
@@ -2740,10 +2745,11 @@
       const o = orders.find(x => x.id === orderId);
       if (!o) return;
       if (!o.steps) o.steps = {};
-      if (!o.steps.PO5) o.steps.PO5 = { status: 'pending', planned: (o.createdAt || Date.now()) + 96 * 3600 * 1000 };
+      if (!o.steps.PO6) o.steps.PO6 = { status: 'pending', planned: (o.createdAt || Date.now()) + 120 * 3600 * 1000 };
 
       if (isClear) {
-        o.steps.PO5.ewayBillNumber = '';
+        o.steps.PO6.ewayBillNumber = '';
+        if (o.steps.PO5) o.steps.PO5.ewayBillNumber = '';
         closeEwayBillModal();
         const saved = await saveOrder(o);
         if (saved) {
@@ -2775,7 +2781,8 @@
         saveBtn.textContent = 'Saving…';
       }
 
-      o.steps.PO5.ewayBillNumber = val;
+      o.steps.PO6.ewayBillNumber = val;
+      if (o.steps.PO5) o.steps.PO5.ewayBillNumber = val;
       closeEwayBillModal();
 
       const saved = await saveOrder(o);
